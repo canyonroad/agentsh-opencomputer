@@ -6,13 +6,13 @@
 
 ## Goal
 
-Ship a demo that packages [agentsh](https://github.com/canyonroad/agentsh) v0.18.0 inside [OpenComputer](https://opencomputer.dev) sandboxes, mirroring the security-test coverage of `e2b-agentsh` (76+ tests) and adding four OC-specific demos that exercise capabilities E2B and Daytona don't have (checkpoints/forks, hibernation, preview URLs, agent SDK integration).
+Ship a demo that packages [agentsh](https://github.com/canyonroad/agentsh) v0.19.0 inside [OpenComputer](https://opencomputer.dev) sandboxes, mirroring the security-test coverage of `e2b-agentsh` (76+ tests) and adding four OC-specific demos that exercise capabilities E2B and Daytona don't have (checkpoints/forks, hibernation, preview URLs, agent SDK integration).
 
 The demo is **dual-language**: TypeScript (canonical, mirrors `e2b-agentsh` exactly) and Python (parity, mirrors `daytona-test`). Both consume a single shared image and a single named checkpoint alias `oc-agentsh`.
 
 ## Why this exists
 
-OpenComputer offers a strictly more capable substrate than E2B/Daytona: real Linux VM, root, full kernel feature surface, persistent state. The demo's headline finding should be that agentsh on OC achieves a **higher protection score** than the 85/100 it scored on Daytona/E2B, because OC's runtime unblocks features (cgroups v2 writable, CAP_BPF, full seccomp) the other sandboxes had to disable.
+OpenComputer offers a strictly more capable substrate than E2B/Daytona: real Linux VM, root, full kernel feature surface, persistent state. The demo's headline finding should be that agentsh v0.19.0 on OC achieves a **higher protection score** than v0.18.0 scored on Daytona/E2B (85/100 baseline from `daytona-test`'s README), because OC's runtime unblocks features (cgroups v2 writable, CAP_BPF, full seccomp) the other sandboxes had to disable.
 
 The demo also proves that agentsh's runtime governance survives OC's unique lifecycle events — hibernate/wake transitions, checkpoint forks, preview-URL-driven inbound traffic — which the other platforms simply don't have.
 
@@ -231,7 +231,7 @@ These are decisions that need actual code experiments and are too detail-level f
 1. **Image builder method names** — verify the exact OC SDK API (`addLocalFile` vs `addFile`, `runCommands` vs `runCommand`) for both Python and TS during plan writing.
 2. **Patch attach API** — confirm `Sandbox.attachPatch` signature and whether the strategy field is `on_wake` for the on-fork case (docs use this term but indicate patches always run on fork).
 3. **Hibernation API** — confirm whether the SDK exposes an explicit `sandbox.hibernate()` call or if hibernation is purely idle-driven (affects how `demo-oc-hibernate-wake` triggers the transition).
-4. **`agentsh detect` JSON output** — the test suite parses detect output; verify v0.18.0 emits the same JSON shape on OC as on E2B/Daytona (it should, but worth a smoke test in the build script).
+4. **`agentsh detect` JSON output** — the test suite parses detect output; verify v0.19.0 emits the same JSON shape on OC as v0.18.0 did on E2B/Daytona. Any schema change since v0.18.0 needs reflected updates in the parity test bodies before they're ported.
 5. **Preview URL inbound auth** — the demo asserts auth is independent of agentsh; verify the preview URL API exposes auth toggles.
 
 ## Out of scope
