@@ -1,0 +1,89 @@
+// Verifies the agentsh + OpenComputer "oc-agentsh" checkpoint is fully
+// functional. Mirrors e2b-agentsh/test-template.ts test-by-test, with
+// OC-specific adaptations.
+//
+// Run: npm test (from ts/ directory)
+
+import 'dotenv/config'
+import { Sandbox } from '@opencomputer/sdk'
+import { findCheckpointId } from './lib.js'
+
+const AGENTSH_API = 'http://127.0.0.1:18080'
+
+async function main() {
+  let passed = 0
+  let failed = 0
+
+  async function test(name: string, fn: () => Promise<boolean>) {
+    process.stdout.write(`  ${name}... `)
+    try {
+      if (await fn()) {
+        console.log('✓ PASS')
+        passed++
+      } else {
+        console.log('✗ FAIL')
+        failed++
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.log(`✗ ERROR: ${msg}`)
+      failed++
+    }
+    await new Promise((r) => setTimeout(r, 200))
+  }
+
+  console.log('Forking from oc-agentsh...')
+  const id = await findCheckpointId()
+  const sbx = await Sandbox.createFromCheckpoint(id)
+  console.log(`Sandbox: ${sbx.sandboxId}`)
+
+  // The on-fork patch runs agentsh-startup.sh; wait for the server to be
+  // healthy before running any tests.
+  process.stdout.write('Waiting for agentsh patch to fire')
+  let ready = false
+  for (let i = 0; i < 30; i++) {
+    const r = await sbx.exec.run(`curl -sf ${AGENTSH_API}/health`)
+    if (r.exitCode === 0 && r.stdout.includes('ok')) { ready = true; break }
+    process.stdout.write('.')
+    await new Promise((r) => setTimeout(r, 1000))
+  }
+  if (!ready) {
+    console.log(' FAILED')
+    console.error('agentsh server did not become healthy within 30s — patch may not have fired')
+    await sbx.kill()
+    process.exit(1)
+  }
+  process.stdout.write(' ready\n\n')
+
+  try {
+    // ===== 1. INSTALLATION =====
+    console.log('=== Installation ===')
+
+    await test('agentsh installed', async () => {
+      const r = await sbx.exec.run('agentsh --version')
+      console.log(`\n    Version: ${r.stdout.trim()}`)
+      return r.exitCode === 0 && r.stdout.includes('agentsh')
+    })
+
+    await test('seccomp support (libseccomp linked or symbols present)', async () => {
+      // Three valid cases:
+      //   1. Dynamic binary linking libseccomp.so (e.g. e2b-agentsh).
+      //   2. Static binary ("not a dynamic executable") — libseccomp linked statically.
+      //   3. Dynamic binary with seccomp via raw syscalls (Go binary in OC build) —
+      //      no libseccomp.so but seccomp symbols are present in the binary.
+      const ldd = await sbx.exec.run('ldd /usr/bin/agentsh 2>&1')
+      if (ldd.stdout.includes('libseccomp') || ldd.stdout.includes('not a dynamic')) {
+        return true
+      }
+      const sym = await sbx.exec.run('strings /usr/bin/agentsh | grep -iq seccomp && echo yes')
+      return sym.stdout.includes('yes')
+    })
+  } finally {
+    await sbx.kill()
+  }
+
+  console.log(`\n${passed} passed, ${failed} failed`)
+  process.exit(failed > 0 ? 1 : 0)
+}
+
+main().catch((e) => { console.error(e); process.exit(1) })
