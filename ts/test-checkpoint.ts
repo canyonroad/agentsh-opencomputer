@@ -111,6 +111,29 @@ async function main() {
       const r = await sbx.exec.run('grep -A1 "seccomp:" /etc/agentsh/config.yaml')
       return r.stdout.includes('enabled: true')
     })
+
+    // ===== 3. SHELL SHIM =====
+    console.log('\n=== Shell Shim ===')
+
+    await test('shim installed (/bin/bash is statically linked)', async () => {
+      const r = await sbx.exec.run('file /bin/bash')
+      return r.stdout.includes('statically linked')
+    })
+
+    await test('real bash preserved (/bin/bash.real)', async () => {
+      const r = await sbx.exec.run('file /bin/bash.real')
+      return r.exitCode === 0 && r.stdout.includes('ELF')
+    })
+
+    await test('echo through shim', async () => {
+      const r = await sbx.exec.run('/bin/bash -c "echo hello-shim"')
+      return r.exitCode === 0 && r.stdout.includes('hello-shim')
+    })
+
+    await test('Python through shim', async () => {
+      const r = await sbx.exec.run('python3 -c "print(\'python-ok\')"')
+      return r.exitCode === 0 && r.stdout.includes('python-ok')
+    })
   } finally {
     await sbx.kill()
   }
