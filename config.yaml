@@ -71,7 +71,10 @@ sandbox:
   unix_sockets:
     enabled: true
 
-  # Ptrace not needed — OC has CAP_BPF, eBPF replaces ptrace network enforcement
+  # Ptrace disabled — landlock-network provides TCP bind/connect filtering,
+  # so ptrace network enforcement is not needed. Note: eBPF is NOT available
+  # on OC (missing CAP_BPF/CAP_SYS_ADMIN — discovered during Task 12), but
+  # landlock-network covers the NETWORK category, keeping protection at 100/100.
   ptrace:
     enabled: false
 

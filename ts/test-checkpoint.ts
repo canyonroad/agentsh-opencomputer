@@ -187,6 +187,32 @@ async function main() {
       const r = await sbx.exec.run('agentsh debug policy-test --op write --path /etc/test.txt --json 2>&1')
       return r.stdout.includes('"deny"')
     })
+
+    // ===== 5. SECURITY DIAGNOSTICS — OC capability uplift =====
+    console.log('\n=== Security Diagnostics ===')
+
+    const detectOut = (await sbx.exec.run('agentsh detect 2>&1', { timeout: 30 })).stdout
+    const capSection = detectOut.substring(detectOut.indexOf('CAPABILITIES'))
+    function capAvailable(key: string): boolean {
+      const re = new RegExp(`^\\s+${key}\\s+✓`, 'm')
+      return re.test(capSection)
+    }
+
+    await test('detect: seccomp_basic available', async () => capAvailable('seccomp_basic'))
+    await test('detect: landlock available', async () => capAvailable('landlock'))
+    // OC capability uplift vs E2B (which had cgroups_v2 ✗): cgroups_v2 IS available on OC.
+    await test('detect: cgroups_v2 available (OC uplift vs E2B)', async () => capAvailable('cgroups_v2'))
+    // OC limitation discovered during Task 12: eBPF requires CAP_BPF/CAP_SYS_ADMIN,
+    // which OC does not grant. landlock-network covers the NETWORK category instead,
+    // so the protection score is unaffected.
+    await test('detect: ebpf unavailable (OC limitation, covered by landlock-network)', async () => !capAvailable('ebpf'))
+
+    await test('detect: protection score (OC headline)', async () => {
+      const m = detectOut.match(/(\d+)\s*\/\s*100/)
+      const score = m ? parseInt(m[1], 10) : -1
+      console.log(`\n    Score: ${score}/100`)
+      return score >= 85
+    })
   } finally {
     await sbx.kill()
   }
