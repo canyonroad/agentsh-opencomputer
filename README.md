@@ -191,7 +191,9 @@ The headline win **vs. E2B (which scored 85/100)** is `cgroups-v2` — OC delega
 
 ### 2. Runtime command/network enforcement does not engage on OC
 
-This is the substantive gap. agentsh's enforcement model is:
+This is the substantive gap. agentsh has TWO non-shim enforcement paths it can use — and both have issues on OC.
+
+#### a. Shell shim path (default)
 
 - During build, `agentsh shim install-shell` replaces `/bin/bash` with a static shim binary.
 - At runtime, every shell-spawned command goes through `/bin/bash` → shim → agentsh policy → real bash.
@@ -205,7 +207,40 @@ This works on E2B because E2B's exec API invokes `/bin/bash`. On OC it doesn't:
 | `sbx.exec.run('/bin/bash -c "sudo whoami"')` (with `AGENTSH_SHIM_FORCE=1`) | Blocked with `rule=shellc-opaque-script` exit 126. But this rule blocks ALL `/bin/bash -c` invocations, not just denied ones — so allowed commands also fail. Not a usable enforcement path. |
 | `agentsh /api/v1/sessions/.../exec` (session API) | `agentsh-unixwrap` `exec.LookPath` cannot find bare command names: `exec "echo": executable file not found in $PATH`. Absolute paths trip landlock-execve with `permission denied`. Server returns empty for `/usr/bin/echo`. Side-event: `cgroup_apply_failed: mkdir /sys/fs/cgroup/...: permission denied` on every command. |
 
-The static policy evaluation (`agentsh debug policy-test`) keeps working — the policy is loaded and the policy engine reasons correctly. But the actual enforcement layer never runs against real commands.
+#### b. ptrace path (the natural fix — but unimplemented for the case we need)
+
+agentsh has a **ptrace-based enforcement path** for hosts where the shim isn't in the command path. This is what E2B ALSO uses (see `e2b-agentsh/config.yaml`'s `ptrace.enabled: true` block). It works by ptrace-attaching to processes and intercepting `execve`/`connect`/`bind` syscalls at the kernel level — independent of any shell.
+
+agentsh supports two attach modes:
+
+- **`attach_mode: "children"`** — attaches to processes spawned as children of the agentsh server. Works on E2B because the e2b-orchestrator routes commands through paths that descend from agentsh's process tree.
+- **`attach_mode: "pid"` with `target_pid: N`** — attaches to a specific PID and uses `PTRACE_O_TRACEFORK` to catch all its descendants. Documented in `internal/config/ptrace.go`.
+
+**On OC, "children" mode is empty** because:
+
+```
+PID 1: osb-agent (the OC daemon) — spawns ALL commands from sbx.exec.run
+  └── PID 739: agentsh server — has NO children spawned via the SDK
+```
+
+`sbx.exec.run` commands become children of `osb-agent` (PID 1), not children of agentsh. So `attach_mode: "children"` sees nothing.
+
+**`attach_mode: "pid"` with `target_pid: 1` would work** — agentsh would attach to `osb-agent` and catch every command via TRACEFORK. Plus Yama `ptrace_scope=1` is no obstacle if agentsh runs as root (CAP_SYS_PTRACE bypasses Yama).
+
+**But:** `attach_mode: "pid"` is parsed and validated, and the agentsh server logs `ptrace tracer started attach_mode=pid` — yet `tr.AttachPID(targetPID)` is never called. Reading `internal/api/app_ptrace_linux.go:initPtraceTracer()`:
+
+```go
+go func() { tr.Run(ctx) }()  // Tracer starts...
+slog.Info("ptrace tracer started", "attach_mode", cfg.AttachMode)
+// ↑ The function returns here. cfg.TargetPID was parsed from YAML
+// but the tracer is never told to attach to it.
+```
+
+`AttachPID` is invoked from `exec_ptrace_linux.go:48` and `wrap_linux.go:316` — both during agentsh's own command-wrap path. Neither fires from the `attach_mode: "pid"` config. Tests that exercise pid-mode attach (`internal/ptrace/integration_test.go:1098, 1158, ...`) call `tr.AttachPID(pid)` manually from test code.
+
+**This is the actionable agentsh bug:** the `target_pid` config field exists but its runtime path is missing. A ~15-line fix in `initPtraceTracer()` to call `tr.AttachPID(cfg.TargetPID)` after the tracer starts (with `TargetPIDFile` support if non-empty) would close the gap on OC and on any other shim-bypassing host.
+
+
 
 ### 3. SDK API surface notes (recorded in `ts/.api-notes.md`)
 
@@ -231,9 +266,9 @@ These divergences are documented inline in commits and in `ts/.api-notes.md`. Th
 
 ### For the agentsh team
 
-1. **Add a non-shim enforcement path for hosts where `sbx.exec.run`-style direct exec is the norm.** A server-side seccomp-execve filter installed by the patch (independent of the shell shim) would fire even when commands don't traverse `/bin/bash`. agentsh already has `seccomp-execve ✓` in its capability list — wiring policy enforcement to it as an alternative to (or in addition to) the shim would close this gap on OC and any other shim-bypassing host.
-2. **`shellc-opaque-script` blanket-deny is too aggressive when `AGENTSH_SHIM_FORCE=1` is set.** Simple `bash -c "echo hello"` invocations should be analyzable by the shim's existing parser. The opaque-script rule should fire only on `eval`/dynamic content, not all `-c` invocations.
-3. **`agentsh-unixwrap`'s `exec.LookPath` failure inside the session API is reproducible** on OC with the same image that works on E2B. Looks like the wrapper's runtime `PATH` is empty or not resolved — worth investigating with the agentsh v0.19.0 codebase.
+1. **Wire `attach_mode: "pid"` to actually attach** — the highest-leverage fix. `internal/config/ptrace.go` parses `target_pid` and `target_pid_file` and validates them. `internal/api/app_ptrace_linux.go:initPtraceTracer()` starts the tracer but never calls `tr.AttachPID(cfg.TargetPID)`. The minimal patch — read `cfg.TargetPID` (or `cfg.TargetPIDFile`), wait for the tracer to be ready, call `tr.AttachPID(targetPID)`, log success/failure, fail-closed per `cfg.OnAttachFailure`. Once that lands, `target_pid: 1` + `attach_mode: "pid"` + agentsh-as-root works on OC and on any other host where commands are spawned by a non-agentsh ancestor (Daytona, generic Docker exec, etc.).
+2. **Soften `shellc-opaque-script` so simple `bash -c "..."` invocations are analyzable.** Currently any `-c` invocation trips a blanket deny when `AGENTSH_SHIM_FORCE=1` is set. The shim already has a shell parser (`internal/shellparse`); using it for `-c` content would let allowed commands through and only deny truly opaque scripts (`eval`, `$(...)` chains, etc.). This unblocks the `sbx.exec.run('/bin/bash -c "..."')` workaround as a stopgap until #1 lands.
+3. **`agentsh-unixwrap`'s `exec.LookPath` failure inside the session API is reproducible** on OC with the same image that works on E2B. The wrapper at `cmd/agentsh-unixwrap/main.go:220` calls `exec.LookPath(cmd)` which uses `os.Getenv("PATH")` — on OC the wrapper's runtime PATH appears empty or `/usr/bin` traversal is restricted. Worth a few hours of investigation.
 
 ### For the OpenComputer team
 

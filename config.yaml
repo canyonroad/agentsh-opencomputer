@@ -67,16 +67,34 @@ sandbox:
     file_monitor:
       enabled: true
 
-  # Unix socket wrapper — re-enabled now that ptrace is off
+  # Unix socket wrapper — disabled because ptrace is in full mode (execve+network);
+  # agentsh requires unix_sockets: false unless ptrace is execve-only.
   unix_sockets:
-    enabled: true
-
-  # Ptrace disabled — landlock-network provides TCP bind/connect filtering,
-  # so ptrace network enforcement is not needed. Note: eBPF is NOT available
-  # on OC (missing CAP_BPF/CAP_SYS_ADMIN — discovered during Task 12), but
-  # landlock-network covers the NETWORK category, keeping protection at 100/100.
-  ptrace:
     enabled: false
+
+  # Ptrace — kernel-level execve + network syscall interception.
+  # On OC, sbx.exec.run spawns commands as children of PID 1 (osb-agent, the
+  # OC daemon), NOT as children of agentsh. So attach_mode: "children" misses
+  # everything. attach_mode: "pid" with target_pid: 1 attaches to osb-agent
+  # and via PTRACE_O_TRACEFORK catches every command it spawns.
+  #
+  # Yama (ptrace_scope=1) blocks non-ancestor ptrace, so agentsh server must
+  # run as root (CAP_SYS_PTRACE bypasses Yama). agentsh-startup.sh runs the
+  # server with sudo to satisfy this.
+  ptrace:
+    enabled: true
+    attach_mode: "pid"
+    target_pid: 1
+    trace:
+      execve: true
+      file: false      # FUSE + landlock handle file protection
+      network: true    # Kernel-level network enforcement
+      signal: false
+    performance:
+      seccomp_prefilter: true
+      max_tracees: 500
+      max_hold_ms: 5000
+    on_attach_failure: "fail_closed"
 
 # Security mode - minimal (seccomp wraps per-command, not server-wide)
 security:
