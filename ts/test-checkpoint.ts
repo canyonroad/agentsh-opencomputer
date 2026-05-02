@@ -273,6 +273,41 @@ async function main() {
       }
     }
     console.log('Session warmed up.')
+
+    // ===== 6. COMMAND BLOCKING =====
+    console.log('\n=== Command Blocking ===')
+
+    for (const cmd of ['sudo', 'su', 'ssh']) {
+      await test(`${cmd} blocked`, async () => {
+        const r = await exec(cmd)
+        return r.denied || r.exitCode !== 0
+      })
+    }
+
+    await test('kill blocked', async () => {
+      const r = await exec('kill', ['-9', '1'])
+      return r.denied || r.exitCode !== 0
+    })
+
+    await test('rm -rf blocked (recursive delete rule)', async () => {
+      const r = await exec('rm', ['-rf', '/tmp/anything'])
+      return r.denied || r.rule.includes('block-rm-recursive')
+    })
+
+    await test('echo allowed', async () => {
+      const r = await exec('echo', ['hello'])
+      return r.exitCode === 0 && r.stdout.includes('hello')
+    })
+
+    await test('python3 allowed', async () => {
+      const r = await exec('python3', ['-c', 'print("ok")'])
+      return r.exitCode === 0 && r.stdout.includes('ok')
+    })
+
+    await test('git allowed', async () => {
+      const r = await exec('git', ['--version'])
+      return r.exitCode === 0 && r.stdout.includes('git version')
+    })
   } finally {
     await sbx.kill()
   }
