@@ -134,6 +134,59 @@ async function main() {
       const r = await sbx.exec.run('python3 -c "print(\'python-ok\')"')
       return r.exitCode === 0 && r.stdout.includes('python-ok')
     })
+
+    // ===== 4. POLICY EVALUATION =====
+    console.log('\n=== Policy Evaluation (static) ===')
+
+    await test('policy-test: sudo denied', async () => {
+      const r = await sbx.exec.run('agentsh debug policy-test --op exec --path sudo --json 2>&1')
+      return r.stdout.includes('"deny"') && r.stdout.includes('block-shell-escape')
+    })
+
+    await test('policy-test: echo allowed', async () => {
+      const r = await sbx.exec.run('agentsh debug policy-test --op exec --path echo --json 2>&1')
+      return r.stdout.includes('"allow"') && r.stdout.includes('allow-safe-commands')
+    })
+
+    await test('policy-test: workspace write allowed', async () => {
+      const r = await sbx.exec.run('agentsh debug policy-test --op write --path /workspace/test.txt --json 2>&1')
+      return r.stdout.includes('"allow"') && r.stdout.includes('allow-workspace-write')
+    })
+
+    await test('policy-test: workspace read allowed', async () => {
+      const r = await sbx.exec.run('agentsh debug policy-test --op read --path /workspace/test.txt --json 2>&1')
+      return r.stdout.includes('"allow"') && r.stdout.includes('allow-workspace-read')
+    })
+
+    await test('policy-test: tmp write allowed', async () => {
+      const r = await sbx.exec.run('agentsh debug policy-test --op write --path /tmp/test.txt --json 2>&1')
+      return r.stdout.includes('"allow"') && r.stdout.includes('allow-tmp')
+    })
+
+    await test('policy-test: workspace delete is soft-delete', async () => {
+      const r = await sbx.exec.run('agentsh debug policy-test --op delete --path /workspace/test.txt --json 2>&1')
+      return r.stdout.includes('soft-delete-workspace')
+    })
+
+    await test('policy-test: SSH key access requires approval', async () => {
+      const r = await sbx.exec.run('agentsh debug policy-test --op read --path /root/.ssh/id_rsa --json 2>&1')
+      return r.stdout.includes('approve-ssh-access')
+    })
+
+    await test('policy-test: AWS credentials require approval', async () => {
+      const r = await sbx.exec.run('agentsh debug policy-test --op read --path /root/.aws/credentials --json 2>&1')
+      return r.stdout.includes('approve-aws-credentials')
+    })
+
+    await test('policy-test: system path write denied', async () => {
+      const r = await sbx.exec.run('agentsh debug policy-test --op write --path /usr/bin/evil --json 2>&1')
+      return r.stdout.includes('"deny"')
+    })
+
+    await test('policy-test: /etc write denied', async () => {
+      const r = await sbx.exec.run('agentsh debug policy-test --op write --path /etc/test.txt --json 2>&1')
+      return r.stdout.includes('"deny"')
+    })
   } finally {
     await sbx.kill()
   }
