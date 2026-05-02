@@ -78,6 +78,39 @@ async function main() {
       const sym = await sbx.exec.run('strings /usr/bin/agentsh | grep -iq seccomp && echo yes')
       return sym.stdout.includes('yes')
     })
+
+    // ===== 2. SERVER & CONFIGURATION =====
+    console.log('\n=== Server & Configuration ===')
+
+    await test('server healthy', async () => {
+      const r = await sbx.exec.run(`curl -s ${AGENTSH_API}/health`)
+      return r.stdout.trim() === 'ok'
+    })
+
+    await test('server process running', async () => {
+      const r = await sbx.exec.run('ps aux | grep "agentsh server" | grep -v grep')
+      return r.exitCode === 0 && r.stdout.includes('agentsh')
+    })
+
+    await test('policy file exists', async () => {
+      const r = await sbx.exec.run('head -5 /etc/agentsh/policies/default.yaml')
+      return r.exitCode === 0 && r.stdout.includes('version')
+    })
+
+    await test('config file exists', async () => {
+      const r = await sbx.exec.run('head -5 /etc/agentsh/config.yaml')
+      return r.exitCode === 0 && r.stdout.includes('server')
+    })
+
+    await test('FUSE eager-enabled in config (OC has /dev/fuse)', async () => {
+      const r = await sbx.exec.run('grep -A3 "fuse:" /etc/agentsh/config.yaml')
+      return r.stdout.includes('enabled: true') && r.stdout.includes('deferred: false')
+    })
+
+    await test('seccomp enabled in config', async () => {
+      const r = await sbx.exec.run('grep -A1 "seccomp:" /etc/agentsh/config.yaml')
+      return r.stdout.includes('enabled: true')
+    })
   } finally {
     await sbx.kill()
   }
