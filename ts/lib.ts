@@ -26,7 +26,11 @@ export async function findCheckpointId(name: string = CHECKPOINT_NAME): Promise<
   // so spin up a minimal one and discard it. (One-time cost per process.)
   const probe = await Sandbox.create({ template: 'default' })
   try {
-    const checkpoints = await probe.listCheckpoints()
+    const listed = (await probe.listCheckpoints()) as unknown
+    // SDK type says CheckpointInfo[] but the API may wrap in { checkpoints: [...] }
+    const checkpoints: Array<{ id: string; name: string }> = Array.isArray(listed)
+      ? (listed as any[])
+      : ((listed as any)?.checkpoints ?? [])
     const match = checkpoints.find((c) => c.name === name)
     if (!match) {
       const known = checkpoints.map((c) => c.name).join(', ')

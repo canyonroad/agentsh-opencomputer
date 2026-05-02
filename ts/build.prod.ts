@@ -51,7 +51,12 @@ async function main() {
     }
 
     console.log('[4/6] Removing any prior "oc-agentsh" checkpoint (idempotent)...')
-    const existing = await sandbox.listCheckpoints()
+    const listed = (await sandbox.listCheckpoints()) as unknown
+    // SDK type says CheckpointInfo[] but the API may wrap in { checkpoints: [...] }.
+    // Tolerate both shapes.
+    const existing: any[] = Array.isArray(listed)
+      ? (listed as any[])
+      : ((listed as any)?.checkpoints ?? [])
     for (const c of existing) {
       if (c.name === CHECKPOINT_NAME) {
         console.log(`      Deleting existing checkpoint ${c.id}`)
@@ -62,6 +67,28 @@ async function main() {
     console.log(`[5/6] Creating checkpoint "${CHECKPOINT_NAME}"...`)
     const checkpoint = await sandbox.createCheckpoint(CHECKPOINT_NAME)
     console.log(`      Checkpoint ID: ${checkpoint.id}`)
+
+    // Wait for the checkpoint to be ready (S3 upload happens async).
+    // Poll listCheckpoints up to ~3 minutes.
+    process.stdout.write('      Waiting for checkpoint to be ready')
+    let ready = false
+    for (let i = 0; i < 90; i++) {
+      const listed2 = (await sandbox.listCheckpoints()) as unknown
+      const arr: any[] = Array.isArray(listed2)
+        ? (listed2 as any[])
+        : ((listed2 as any)?.checkpoints ?? [])
+      const found = arr.find((c) => c.id === checkpoint.id)
+      if (found && (found.status === 'ready' || found.status === 'READY')) {
+        ready = true
+        process.stdout.write(' ready\n')
+        break
+      }
+      process.stdout.write('.')
+      await new Promise((r) => setTimeout(r, 2000))
+    }
+    if (!ready) {
+      throw new Error('checkpoint did not reach "ready" status within 3 minutes')
+    }
 
     console.log('[6/6] Attaching patch (runs agentsh-startup.sh on every fork)...')
     const patchResult = await Sandbox.createCheckpointPatch(checkpoint.id, {

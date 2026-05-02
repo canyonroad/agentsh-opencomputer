@@ -1,9 +1,9 @@
 #!/bin/bash
 set -e
 
-# OC has root in a real VM; FUSE should not need /dev/fuse perm dance,
-# but keep a defensive chmod in case.
-[ -e /dev/fuse ] && chmod 666 /dev/fuse 2>/dev/null || true
+# OC has root via sudo (image was built to permit passwordless sudo for
+# agentsh, /bin/chmod, /usr/bin/tee). Defensive chmod on /dev/fuse.
+[ -e /dev/fuse ] && sudo /bin/chmod 666 /dev/fuse 2>/dev/null || true
 
 # Start agentsh server in the background. Process state survives hibernate.
 # Skip if already running (idempotent — patch body and build phase both run this).
@@ -24,8 +24,8 @@ if ! curl -sf http://127.0.0.1:18080/health >/dev/null 2>&1; then
   exit 1
 fi
 
-# Install shell shim (idempotent in agentsh — safe to re-run)
-agentsh shim install-shell --root / --shim /usr/bin/agentsh-shell-shim --bash --i-understand-this-modifies-the-host
+# Install shell shim (idempotent in agentsh — safe to re-run; needs root via sudo)
+sudo /usr/bin/agentsh shim install-shell --root / --shim /usr/bin/agentsh-shell-shim --bash --i-understand-this-modifies-the-host
 
 # Warm up the shim
 /bin/bash -c "echo shim warmup ok" 2>/dev/null || true
