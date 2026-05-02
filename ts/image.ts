@@ -29,6 +29,9 @@ export const image = Image.base()
     AGENTSH_VERSION,
     DEB_ARCH,
     AGENTSH_SERVER: 'http://127.0.0.1:18080',
+    // Force shim interception even without a TTY. Without this, sbx.exec.run
+    // bypasses the shell shim and policy is not enforced on commands.
+    AGENTSH_SHIM_FORCE: '1',
   })
   .runCommands(
     // Download and install the agentsh debian package.
